@@ -3,17 +3,6 @@ AI-powered smart water intelligence platform for predicting water shortages befo
 
 PROJECT TITLE: Namma Neeru
 
-NAMES AND USN OF TEAM MEMBERS:
-1. Kishor S      - 1BM25MC048
-2. Channa Basava - 1BM25MC017
-3. Keshavamurthy - 1BM25MC042
-4. Husen F       - 1BM25MC032
-5. Sree Ram      - 1BM25MC035
-6. Bhumika HP    - 1BM25MC014
-7. Dhanya Shetty - 1BM25MC026
-8. Mayur P       - 1BM25MC057
-
-
 PROJECT OVERVIEW:
 The Bengaluru Water Crisis Prediction System is an AI-driven platform designed to:
 •	Predict water shortages 7–20 days in advance
