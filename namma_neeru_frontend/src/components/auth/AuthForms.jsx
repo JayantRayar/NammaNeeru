@@ -198,7 +198,7 @@ const AuthForms = () => {
         role: userPayload.role,
         id: userPayload.id ?? userPayload.officialId,
         mobile: userPayload.mobile ?? null,
-      });
+      }, data.access_token || "cookie-auth");
 
       toast.success(
         <div className="flex flex-col">

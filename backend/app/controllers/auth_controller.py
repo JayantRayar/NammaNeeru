@@ -31,6 +31,11 @@ class AuthController:
 
     @staticmethod
     def _process_login(user, password, response: Response, response_model):
+        if not getattr(user, "is_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is deactivated. Contact BWSSB support.",
+            )
         if not verify_password(password, user.hashed_password):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -119,11 +124,15 @@ class AuthController:
                 detail="Incorrect official login credentials",
             )
 
+        if not getattr(official, "is_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Official account is deactivated",
+            )
+
         stored = official.hashed_password or ""
         is_bcrypt = stored.startswith("$2b$") or stored.startswith("$2a$") or stored.startswith("$2y$")
-        password_ok = verify_password(login_data.password, stored) if is_bcrypt else (login_data.password == stored)
-
-        if not password_ok:
+        if not is_bcrypt or not verify_password(login_data.password, stored):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect password",

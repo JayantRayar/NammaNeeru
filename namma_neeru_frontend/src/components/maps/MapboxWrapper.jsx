@@ -1,21 +1,19 @@
 import React, { useRef, useMemo } from 'react';
 import Map, { Marker, Source, Layer } from 'react-map-gl/mapbox';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import { useTankerStore } from '../../store/tankerStore';
+import { MapPin } from 'lucide-react';
 import truckImg from '../../assets/truck.png';
 
-const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || "dummy_token_to_prevent_crash_in_dev";
+const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || "";
 
-// Bengaluru center
 const INITIAL_VIEW_STATE = {
   longitude: 77.5946,
   latitude: 12.9716,
   zoom: 11,
-  pitch: 45, // Slight pitch for 3D/cinematic feel
-  bearing: -10
+  pitch: 35,
+  bearing: 0
 };
 
-// Route Line styling for Mapbox
 const routeLayer = {
   id: 'route-line',
   type: 'line',
@@ -26,17 +24,22 @@ const routeLayer = {
   paint: {
     'line-color': '#2563EB',
     'line-width': 5,
-    'line-opacity': 0.8
+    'line-opacity': 0.85
   }
 };
 
-const MapboxWrapper = ({ children, showRoute = false, routeCoordinates = [] }) => {
+const MapboxWrapper = ({
+  children,
+  showRoute = false,
+  routeCoordinates = [],
+  workers = [],
+  selectedPin = null,
+  onMapClick = null,
+}) => {
   const mapRef = useRef();
-  const tankers = useTankerStore(state => state.tankers);
 
-  // Convert route coordinates to GeoJSON for Mapbox
   const routeGeoJSON = useMemo(() => {
-    if (!showRoute || routeCoordinates.length === 0) return null;
+    if (!showRoute || routeCoordinates.length < 2) return null;
     return {
       type: 'Feature',
       properties: {},
@@ -47,11 +50,24 @@ const MapboxWrapper = ({ children, showRoute = false, routeCoordinates = [] }) =
     };
   }, [showRoute, routeCoordinates]);
 
+  const markerWorkers = useMemo(
+    () => (workers || []).filter((w) => w.current_lat != null && w.current_lng != null),
+    [workers]
+  );
+
   if (!MAPBOX_TOKEN || MAPBOX_TOKEN === "dummy_token_to_prevent_crash_in_dev") {
     return (
-      <div className="w-full h-full bg-slate-100 rounded-2xl flex flex-col items-center justify-center text-slate-500 p-6 text-center">
-        <p className="font-bold mb-2">Mapbox Token Missing</p>
-        <p className="text-sm">Please add VITE_MAPBOX_TOKEN to your .env file to view the maps.</p>
+      <div className="w-full h-full bg-slate-100 rounded-2xl flex flex-col items-center justify-center text-slate-600 p-6 text-center">
+        <p className="font-bold mb-1">Mapbox Token Not Configured</p>
+        <p className="text-xs text-slate-500 max-w-sm">
+          Add <code className="bg-slate-200 px-1 rounded">VITE_MAPBOX_TOKEN</code> in <code className="bg-slate-200 px-1 rounded">.env</code> to enable interactive map tiles.
+          {selectedPin && ` Selected coordinates: ${selectedPin.lat.toFixed(4)}, ${selectedPin.lng.toFixed(4)}.`}
+        </p>
+        {markerWorkers.length > 0 && (
+          <p className="text-xs text-primary-blue font-semibold mt-2">
+            {markerWorkers.length} active tanker(s) sharing GPS coordinates
+          </p>
+        )}
       </div>
     );
   }
@@ -60,39 +76,51 @@ const MapboxWrapper = ({ children, showRoute = false, routeCoordinates = [] }) =
     <div className="w-full h-full rounded-2xl overflow-hidden relative">
       <Map
         ref={mapRef}
-        initialViewState={INITIAL_VIEW_STATE}
+        initialViewState={
+          selectedPin
+            ? { ...INITIAL_VIEW_STATE, longitude: selectedPin.lng, latitude: selectedPin.lat, zoom: 13 }
+            : INITIAL_VIEW_STATE
+        }
         mapStyle="mapbox://styles/mapbox/light-v11"
         mapboxAccessToken={MAPBOX_TOKEN}
         attributionControl={false}
+        onClick={(e) => {
+          if (onMapClick && e.lngLat) {
+            onMapClick({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+          }
+        }}
       >
-        {/* Render Route */}
         {routeGeoJSON && (
           <Source id="route-source" type="geojson" data={routeGeoJSON}>
             <Layer {...routeLayer} />
           </Source>
         )}
 
-        {/* Render Tankers */}
-        {tankers.map((tanker) => (
-          <Marker 
-            key={tanker.id} 
-            longitude={tanker.location.lng} 
-            latitude={tanker.location.lat} 
+        {markerWorkers.map((w) => (
+          <Marker
+            key={w.id}
+            longitude={w.current_lng}
+            latitude={w.current_lat}
             anchor="bottom"
           >
-            {/* Custom Tanker Icon */}
-            <div className={`relative flex items-center justify-center transition-transform duration-1000 ${tanker.status === 'On Delivery' ? 'scale-110' : 'scale-100 hover:scale-110 cursor-pointer'}`}>
-              <img 
-                src={truckImg} 
-                alt="Tanker" 
-                className={`w-12 h-auto drop-shadow-xl ${tanker.status === 'On Delivery' ? 'brightness-105' : 'opacity-90'}`}
-              />
-              {tanker.status === 'On Delivery' && (
-                <div className="absolute -bottom-1 w-8 h-3 bg-primary-blue/30 blur-sm rounded-[100%] animate-pulse"></div>
-              )}
+            <div className="relative flex flex-col items-center group cursor-pointer" title={`${w.vehicle || w.user} (${w.capacity_liters}L)`}>
+              <div className="bg-white/95 px-2 py-0.5 rounded shadow text-[10px] font-bold text-slate-800 mb-0.5 border border-slate-200">
+                {w.vehicle || w.user}
+              </div>
+              <img src={truckImg} alt="Tanker" className="w-10 h-auto drop-shadow-lg" />
             </div>
           </Marker>
         ))}
+
+        {selectedPin && (
+          <Marker longitude={selectedPin.lng} latitude={selectedPin.lat} anchor="bottom">
+            <div className="flex flex-col items-center">
+              <div className="w-8 h-8 rounded-full bg-red-500 border-2 border-white shadow-lg flex items-center justify-center">
+                <MapPin className="w-4 h-4 text-white" />
+              </div>
+            </div>
+          </Marker>
+        )}
 
         {children}
       </Map>

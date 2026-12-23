@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { useEffect, useState, useCallback } from "react";
+import { NavLink, useNavigate } from "react-router-dom";
 import Navbar from "../components/shared/Navbar";
 import Button from "../components/shared/Button";
 import Card from "../components/shared/Card";
 import {
   ArrowRight,
-  AlertTriangle,
   Truck,
   Activity,
   Droplet,
@@ -14,12 +13,19 @@ import {
   BellRing,
   MapPin,
   LocateFixed,
-  WifiOff
+  WifiOff,
+  X
 } from "lucide-react";
 import heroImage from "../assets/back-ground.png";
 import BengaluruHeatmap from "../components/BengaluruHeatmap";
-import { useAlertStore } from "../store/alertStore";
 import { API_ENDPOINTS } from "../config/api";
+import {
+  fetchAvailableWorkers,
+  fetchPriorityAllocation,
+  fetchWards,
+  predictWardRisk,
+  reverseGeocodeCoords,
+} from "../services/apiService";
 import { motion, AnimatePresence } from "framer-motion";
 
 const Badge = ({ text, className }) => (
@@ -89,13 +95,59 @@ const LocationPill = ({ status, locationName }) => {
 };
 
 const CustomerApp = () => {
-  const liveActivities = useAlertStore((state) => state.liveActivities);
+  const navigate = useNavigate();
 
   const [aiInsights, setAiInsights] = useState([]);
   const [loadingInsights, setLoadingInsights] = useState(true);
   const [locationStatus, setLocationStatus] = useState("idle");
   const [locationName, setLocationName] = useState("");
   const [locationError, setLocationError] = useState("");
+  const [wardsList, setWardsList] = useState([]);
+  const [selectedSubdivision, setSelectedSubdivision] = useState("All Areas");
+  const [heatmapMeta, setHeatmapMeta] = useState(null);
+  const [availableWorkersCount, setAvailableWorkersCount] = useState(null);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [priorityWards, setPriorityWards] = useState([]);
+
+  const handleHeatmapLoaded = useCallback((ml) => {
+    setHeatmapMeta(ml);
+  }, []);
+
+  const loadWardPrediction = async (ward) => {
+    if (!ward) return;
+    setLoadingInsights(true);
+    setLocationError("");
+    setLocationName(ward);
+    setLocationStatus("ready");
+    try {
+      const data = await predictWardRisk(ward);
+      if (data.error) {
+        setLocationError(data.error);
+        setAiInsights([]);
+      } else {
+        setAiInsights([{ ...data, area: data.ward_name || ward }]);
+      }
+    } catch {
+      setLocationError("Failed to reach prediction service.");
+    } finally {
+      setLoadingInsights(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchWards().then((d) => setWardsList(d.wards || [])).catch(() => {});
+    fetchAvailableWorkers().then((w) => setAvailableWorkersCount(Array.isArray(w) ? w.length : 0)).catch(() => setAvailableWorkersCount(0));
+  }, []);
+
+  const openFullReport = async () => {
+    setReportModalOpen(true);
+    try {
+      const data = await fetchPriorityAllocation(10);
+      setPriorityWards(data.priority_wards || []);
+    } catch {
+      setPriorityWards([]);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -243,15 +295,13 @@ const CustomerApp = () => {
                   <ArrowRight className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform" />
                 </Button>
               </NavLink>
-              <NavLink to="/worker">
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="px-8 bg-white border border-surface-border text-content-primary"
-                >
-                  Track Live Tankers
-                </Button>
-              </NavLink>
+              <button
+                type="button"
+                onClick={() => document.getElementById("live-overview")?.scrollIntoView({ behavior: "smooth" })}
+                className="inline-flex items-center justify-center font-medium rounded-xl transition-all duration-200 border border-surface-border bg-white text-content-primary hover:bg-slate-50 px-8 py-3 text-base"
+              >
+                Track Live Tankers
+              </button>
             </div>
             {/* ── AI CRISIS PREDICTION ── */}
             <div className="flex flex-col gap-6 font-outfit h-full">
@@ -318,6 +368,18 @@ const CustomerApp = () => {
                         <p className="text-sm text-red-500 font-medium">
                           {locationError}
                         </p>
+                        {wardsList.length > 0 && (
+                          <select
+                            defaultValue=""
+                            onChange={(e) => loadWardPrediction(e.target.value)}
+                            className="text-xs px-3 py-2 bg-white border border-surface-border rounded-lg text-content-primary max-w-[220px]"
+                          >
+                            <option value="" disabled>Select Bengaluru Ward...</option>
+                            {wardsList.map((w) => (
+                              <option key={w} value={w}>{w}</option>
+                            ))}
+                          </select>
+                        )}
                         <button
                           onClick={handleRetry}
                           className="text-xs px-4 py-2 bg-primary-blue text-white rounded-lg hover:opacity-90 transition"
@@ -550,7 +612,7 @@ const CustomerApp = () => {
         </div>
 
         {/* LIVE OVERVIEW SECTION */}
-        <div className="mt-6">
+        <div id="live-overview" className="mt-6">
           <h2 className="text-lg font-bold text-content-primary mb-4">
             Live Overview
           </h2>
@@ -564,7 +626,7 @@ const CustomerApp = () => {
                     Bengaluru Water Status
                   </h3>
                   <p className="text-xs text-content-secondary mb-4">
-                    Updated just now
+                    ML Forecast ({heatmapMeta?.summary?.forecast_horizon_days || "7-20"} Days)
                   </p>
                 </div>
 
@@ -578,7 +640,7 @@ const CustomerApp = () => {
                         Overall Status
                       </p>
                       <p className="font-bold text-sm text-content-primary">
-                        Moderate
+                        {heatmapMeta?.summary?.overall_status || "Loading..."}
                       </p>
                     </div>
                   </div>
@@ -588,19 +650,23 @@ const CustomerApp = () => {
                     </div>
                     <div>
                       <p className="text-[10px] text-content-secondary font-medium">
-                        Avg. Reservoir Capacity
+                        Reservoir Scraper
                       </p>
-                      <p className="font-bold text-sm text-content-primary">
-                        68%
+                      <p className="font-bold text-xs text-content-primary">
+                        {heatmapMeta?.reservoir_data?.available ? "Connected" : "Unavailable"}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center text-xs font-bold text-primary-blue mt-4 cursor-pointer group w-fit">
+                <button
+                  type="button"
+                  onClick={openFullReport}
+                  className="flex items-center text-xs font-bold text-primary-blue mt-4 cursor-pointer group w-fit"
+                >
                   View Full Report
                   <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-1 transition-transform" />
-                </div>
+                </button>
               </Card>
             </div>
 
@@ -611,14 +677,21 @@ const CustomerApp = () => {
                   <h3 className="font-bold text-sm text-content-primary">
                     Water Availability Heatmap
                   </h3>
-                  <select className="bg-surface border border-surface-border text-xs font-medium rounded-lg px-2 py-1 outline-none">
-                    <option>All Areas</option>
+                  <select
+                    value={selectedSubdivision}
+                    onChange={(e) => setSelectedSubdivision(e.target.value)}
+                    className="bg-surface border border-surface-border text-xs font-medium rounded-lg px-2 py-1 outline-none"
+                  >
+                    <option value="All Areas">All Areas</option>
+                    {(heatmapMeta?.subdivisions || []).map((sub) => (
+                      <option key={sub} value={sub}>{sub}</option>
+                    ))}
                   </select>
                 </div>
 
                 {/* Interactive Bengaluru GeoJSON Heatmap */}
                 <div className="flex-1 w-full rounded-xl overflow-hidden border border-surface-border relative">
-                  <BengaluruHeatmap />
+                  <BengaluruHeatmap selectedSubdivision={selectedSubdivision} onDataLoaded={handleHeatmapLoaded} />
                 </div>
 
                 <div className="flex items-center justify-center gap-6 mt-4 relative z-10">
@@ -652,26 +725,30 @@ const CustomerApp = () => {
                 <div className="space-y-6">
                   <div>
                     <p className="text-[32px] leading-none font-bold text-content-primary mb-1">
-                      356
+                      {availableWorkersCount === null ? "—" : availableWorkersCount}
                     </p>
                     <p className="text-[11px] text-content-secondary font-medium">
-                      Active Tankers
+                      Available Tankers Online
                     </p>
                   </div>
                   <div>
                     <p className="text-[32px] leading-none font-bold text-content-primary mb-1">
-                      23 <span className="text-base font-medium">min</span>
+                      {heatmapMeta?.summary ? heatmapMeta.summary.high_risk_count : "—"}
                     </p>
                     <p className="text-[11px] text-content-secondary font-medium">
-                      Avg. Delivery Time
+                      High-Risk Wards (ML)
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center text-xs font-bold text-primary-blue mt-6 cursor-pointer group w-fit">
+                <button
+                  type="button"
+                  onClick={() => navigate("/book")}
+                  className="flex items-center text-xs font-bold text-primary-blue mt-6 cursor-pointer group w-fit"
+                >
                   View on Map
                   <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-1 transition-transform" />
-                </div>
+                </button>
               </Card>
             </div>
           </div>
@@ -694,11 +771,64 @@ const CustomerApp = () => {
           </div>
           <Button
             variant="outline"
+            onClick={() => navigate("/book?type=Emergency")}
             className="bg-white border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 font-bold px-6 shrink-0"
           >
             Emergency Request
           </Button>
         </div>
+
+        {/* FULL WATER STATUS REPORT MODAL */}
+        {reportModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl max-h-[85vh] overflow-y-auto">
+              <div className="flex justify-between items-center mb-4">
+                <h3 className="text-lg font-bold text-content-primary">Bengaluru Water Status & ML Report</h3>
+                <button onClick={() => setReportModalOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              {heatmapMeta?.summary && (
+                <div className="grid grid-cols-3 gap-3 mb-4">
+                  <div className="bg-red-50 p-3 rounded-xl text-center">
+                    <p className="text-xs text-red-600 font-medium">High Risk</p>
+                    <p className="text-2xl font-bold text-red-700">{heatmapMeta.summary.high_risk_count}</p>
+                  </div>
+                  <div className="bg-amber-50 p-3 rounded-xl text-center">
+                    <p className="text-xs text-amber-600 font-medium">Medium Risk</p>
+                    <p className="text-2xl font-bold text-amber-700">{heatmapMeta.summary.medium_risk_count}</p>
+                  </div>
+                  <div className="bg-blue-50 p-3 rounded-xl text-center">
+                    <p className="text-xs text-blue-600 font-medium">Low Risk</p>
+                    <p className="text-2xl font-bold text-blue-700">{heatmapMeta.summary.low_risk_count}</p>
+                  </div>
+                </div>
+              )}
+              {!heatmapMeta?.reservoir_data?.available && (
+                <p className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3 mb-4">
+                  {heatmapMeta?.reservoir_data?.message || "External reservoir scraper data is currently unavailable."}
+                </p>
+              )}
+              <h4 className="font-bold text-sm text-content-primary mb-2">Priority Wards (ML Model)</h4>
+              <div className="space-y-2">
+                {priorityWards.map((w) => (
+                  <div key={w.ward_number} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 border border-surface-border text-xs">
+                    <div>
+                      <span className="font-bold text-content-primary">{w.ward_name}</span>
+                      <span className="text-content-secondary ml-2">({w.subdivision})</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-content-secondary">{w.supply_hours}h/day</span>
+                      <span className={`font-bold px-2 py-0.5 rounded-full ${w.prediction === 2 ? 'bg-red-100 text-red-700' : w.prediction === 1 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {w.risk} ({w.risk_score}%)
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

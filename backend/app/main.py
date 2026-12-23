@@ -6,7 +6,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
-from app.config.database import engine, Base, get_db
+from app.config.database import engine, Base, get_db, run_non_destructive_migrations
 from app.config.settings import settings
 # Ensure all models are registered before create_all
 from app.models import customer_model, worker_model, official_model, booking_model  # noqa: F401
@@ -20,8 +20,9 @@ from app.routes import (
     ml_routes,
 )
 
-# Create database tables
+# Create database tables & run non-destructive migrations
 Base.metadata.create_all(bind=engine)
+run_non_destructive_migrations()
 
 limiter = Limiter(key_func=get_remote_address)
 
